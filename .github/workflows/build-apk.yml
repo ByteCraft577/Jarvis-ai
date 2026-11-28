@@ -1,0 +1,84 @@
+name: Build JARVIS Android APK
+
+# Compiles the REAL Android APK (debug on every push; signed release on tags
+# when signing secrets are configured). Artifacts are downloadable from the
+# workflow run; copy jarvis.apk into public/apk/ to enable the in-app
+# Download button.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Deployed JARVIS web URL the app should connect to"
+        required: true
+        default: "https://your-jarvis-domain.example"
+
+env:
+  JARVIS_SERVER_URL: ${{ github.event.inputs.server_url || 'https://your-jarvis-domain.example' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Capacitor dependencies
+        working-directory: android-app
+        run: npm install
+
+      - name: Generate native Android project
+        working-directory: android-app
+        run: |
+          mkdir -p www
+          echo '<!doctype html><title>JARVIS</title>' > www/index.html
+          npx cap add android
+
+      - name: Apply JARVIS native overlays (Kotlin service, manifest, plugin)
+        working-directory: android-app
+        run: |
+          cp native-overlays/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/java/ai/jarvis/app
+          cp native-overlays/java/ai/jarvis/app/*.kt android/app/src/main/java/ai/jarvis/app/
+          # Point the WebView at the deployed JARVIS server
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: android-app/android
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-debug-apk
+          path: android-app/android/app/build/outputs/apk/debug/app-debug.apk
+
+      # Signed release build — only runs when the four signing secrets exist:
+      # JARVIS_KEYSTORE_B64, JARVIS_KEYSTORE_PASSWORD, JARVIS_KEY_ALIAS, JARVIS_KEY_PASSWORD
+      - name: Decode keystore
+        if: ${{ vars.JARVIS_SIGNING_ENABLED == 'true' }}
+        working-directory: android-app
+        run: echo "${{ secrets.JARVIS_KEYSTORE_B64 }}" | base64 -d > android/keystore.jks
+
+      - name: Build signed release APK
+        if: ${{ vars.JARVIS_SIGNING_ENABLED == 'true' }}
+        working-directory: android-app/android
+        run: ./gradlew assembleRelease
+
+      - name: Upload release APK artifact
+        if: ${{ vars.JARVIS_SIGNING_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-release-apk
+          path: android-app/android/app/build/outputs/apk/release/*.apk

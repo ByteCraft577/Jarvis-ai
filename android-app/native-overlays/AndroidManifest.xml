@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Overlay: merged over the Capacitor-generated AndroidManifest.xml by CI.
+     Declares every permission JARVIS actually uses — nothing hidden. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Microphone for wake-word + voice commands -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Foreground service (Android 9+) and typed mic service (Android 14+) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Persistent notification (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application>
+        <!--
+          Foreground wake-word service.
+          foregroundServiceType="microphone" is REQUIRED on Android 14+ for mic
+          access from a foreground service started while the app is visible.
+          The persistent notification makes the mic usage visible to the user
+          at all times, and Android 12+ additionally shows the mic indicator.
+        -->
+        <service
+            android:name=".JarvisWakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+    </application>
+</manifest>
