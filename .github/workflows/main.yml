@@ -1,0 +1,106 @@
+
+name: Build JARVIS APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "Your deployed JARVIS website URL"
+        required: true
+        default: "https://your-jarvis-domain.example"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract JARVIS ZIP
+        run: |
+          unzip -q jarvis-20-development-plan.zip -d /tmp/jarvis-source
+          cp -a /tmp/jarvis-source/android-app ./android-app
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install dependencies
+        working-directory: android-app
+        run: npm install --no-audit --no-fund
+
+      - name: Generate Android project
+        working-directory: android-app
+        env:
+          JARVIS_SERVER_URL: ${{ inputs.server_url }}
+        run: |
+          mkdir -p www
+          echo '<!doctype html><title>JARVIS</title>' > www/index.html
+          npx cap add android
+
+      - name: Add JARVIS native service
+        working-directory: android-app
+        run: |
+          mkdir -p android/app/src/main/java/ai/jarvis/app
+          cp native-overlays/java/ai/jarvis/app/*.kt android/app/src/main/java/ai/jarvis/app/
+
+      - name: Sync Capacitor
+        working-directory: android-app
+        env:
+          JARVIS_SERVER_URL: ${{ inputs.server_url }}
+        run: npx cap sync android
+
+      - name: Add microphone permissions
+        working-directory: android-app
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          p = "android/app/src/main/AndroidManifest.xml"
+          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+          ns = "{http://schemas.android.com/apk/res/android}"
+          tree = ET.parse(p)
+          root = tree.getroot()
+          for name in [
+              "android.permission.RECORD_AUDIO",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.WAKE_LOCK",
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE"
+          ]:
+              if not any(x.get(ns+"name") == name for x in root.findall("uses-permission")):
+                  ET.SubElement(root, "uses-permission", {ns+"name": name})
+          app = root.find("application")
+          if app is None:
+              raise RuntimeError("Android application element missing")
+          if not any(x.get(ns+"name") == ".JarvisWakeWordService" for x in app.findall("service")):
+              ET.SubElement(app, "service", {
+                  ns+"name": ".JarvisWakeWordService",
+                  ns+"exported": "false",
+                  ns+"foregroundServiceType": "microphone"
+              })
+          tree.write(p, encoding="utf-8", xml_declaration=True)
+          PY
+
+      - name: Build JARVIS APK
+        working-directory: android-app/android
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-Android-APK
+          path: android-app/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
